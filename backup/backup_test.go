@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -45,11 +46,11 @@ func namaDi(t *testing.T, dir string) []string {
 func TestDariEnv(t *testing.T) {
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 	k, err := DariEnv(env(map[string]string{"BACKUP_DIR": "/data/backup"}))
-	if err != nil || k.Dir != "/data/backup" || k.Interval != IntervalBawaan || k.RetensiHari != RetensiHariBawaan {
+	if err != nil || k.Dir != "/data/backup" || k.Interval != IntervalBawaan || k.RetensiHari != RetensiHariBawaan || k.Batas != BatasBawaan {
 		t.Fatalf("bawaan salah: %+v %v", k, err)
 	}
-	k, err = DariEnv(env(map[string]string{"BACKUP_DIR": "/b", "BACKUP_INTERVAL": "6h", "BACKUP_RETENSI_HARI": "30"}))
-	if err != nil || k.Interval != 6*time.Hour || k.RetensiHari != 30 {
+	k, err = DariEnv(env(map[string]string{"BACKUP_DIR": "/b", "BACKUP_INTERVAL": "6h", "BACKUP_RETENSI_HARI": "30", "BACKUP_TIMEOUT": "2h"}))
+	if err != nil || k.Interval != 6*time.Hour || k.RetensiHari != 30 || k.Batas != 2*time.Hour {
 		t.Fatalf("nilai kustom salah: %+v %v", k, err)
 	}
 	for nama, m := range map[string]map[string]string{
@@ -58,6 +59,8 @@ func TestDariEnv(t *testing.T) {
 		"interval terlalu": {"BACKUP_DIR": "/b", "BACKUP_INTERVAL": "10s"},
 		"retensi nol":      {"BACKUP_DIR": "/b", "BACKUP_RETENSI_HARI": "0"},
 		"retensi huruf":    {"BACKUP_DIR": "/b", "BACKUP_RETENSI_HARI": "x"},
+		"timeout asing":    {"BACKUP_DIR": "/b", "BACKUP_TIMEOUT": "lama"},
+		"timeout terlalu":  {"BACKUP_DIR": "/b", "BACKUP_TIMEOUT": "5s"},
 	} {
 		if _, err := DariEnv(env(m)); err == nil {
 			t.Errorf("%s: harus ditolak", nama)
@@ -257,11 +260,14 @@ func TestPgDumpMeneruskanKredensialLewatEnvironmentBukanArgumen(t *testing.T) {
 	isi := "#!/bin/sh\n" +
 		"for a in \"$@\"; do case \"$a\" in --file=*) f=\"${a#--file=}\";; esac; done\n" +
 		"echo dump > \"$f\"\n" +
-		"{ printf 'ARG:%s\\n' \"$@\"; env; } > \"$KELUAR_UJI\"\n"
+		"{ printf 'ARG:%s\\n' \"$@\"; env; } > '" + keluar + "'\n"
 	if err := os.WriteFile(skrip, []byte(isi), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("KELUAR_UJI", keluar)
+	// Rahasia aplikasi di environment proses tidak boleh sampai ke pg_dump; variabel PG* dan PATH ikut.
+	t.Setenv("AUTH_SECRET", "rahasia-aplikasi-auth")
+	t.Setenv("DATABASE_URL", "postgres://x:rahasia-db-url@h/d")
+	t.Setenv("PGCONNECT_TIMEOUT", "7")
 
 	p := &Pencadang{
 		Konfig:   Konfig{Dir: filepath.Join(dir, "c"), Interval: time.Hour, RetensiHari: 7, DatabaseURL: "postgres://pengguna:rahasia%21@db.internal:5433/pos?sslmode=verify-full&sslrootcert=/etc/ca.pem"},
@@ -278,9 +284,14 @@ func TestPgDumpMeneruskanKredensialLewatEnvironmentBukanArgumen(t *testing.T) {
 	}
 	out := string(b)
 	for _, want := range []string{"ARG:--format=custom", "ARG:--no-password", "PGHOST=db.internal", "PGPORT=5433", "PGUSER=pengguna",
-		"PGPASSWORD=rahasia!", "PGDATABASE=pos", "PGSSLMODE=verify-full", "PGSSLROOTCERT=/etc/ca.pem"} {
+		"PGPASSWORD=rahasia!", "PGDATABASE=pos", "PGSSLMODE=verify-full", "PGSSLROOTCERT=/etc/ca.pem", "PGCONNECT_TIMEOUT=7", "PATH="} {
 		if !strings.Contains(out, want) {
 			t.Errorf("keluaran pg_dump tidak memuat %q:\n%s", want, out)
+		}
+	}
+	for _, dilarang := range []string{"AUTH_SECRET", "rahasia-aplikasi-auth", "rahasia-db-url", "DATABASE_URL="} {
+		if strings.Contains(out, dilarang) {
+			t.Errorf("environment pg_dump memuat %q:\n%s", dilarang, out)
 		}
 	}
 	for _, baris := range strings.Split(out, "\n") {
@@ -305,16 +316,79 @@ func TestPgDumpGagalMenyertakanPesanTanpaKataSandi(t *testing.T) {
 }
 
 func TestBaruGagalCepatBilaPgDumpTidakAda(t *testing.T) {
-	_, err := Baru(Konfig{Dir: t.TempDir(), PgDump: filepath.Join(t.TempDir(), "tidak-ada")})
+	_, err := Baru(Konfig{Dir: t.TempDir(), DatabaseURL: "postgres://u:p@db/pos", PgDump: filepath.Join(t.TempDir(), "tidak-ada")})
 	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+func pgDumpPalsu(t *testing.T) string {
+	t.Helper()
+	path, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("butuh sh")
+	}
+	return path // berkas yang ada dan bisa dieksekusi; tidak dijalankan oleh Baru
+}
+
+func TestBaruGagalCepatBilaDSNTidakBisaDiterjemahkan(t *testing.T) {
+	for _, dsn := range []string{"", "bukan dsn", "postgres://u:rahasia@db:port/pos", "host=db password='belum ditutup"} {
+		_, err := Baru(Konfig{Dir: t.TempDir(), DatabaseURL: dsn, PgDump: pgDumpPalsu(t)})
+		if err == nil {
+			t.Errorf("%q harus ditolak saat start", dsn)
+		} else if strings.Contains(err.Error(), "rahasia") {
+			t.Errorf("galat membocorkan DSN: %v", err)
+		}
+	}
+}
+
+func TestBaruMenerimaDSNDenganParameterKhususPgx(t *testing.T) {
+	dsn := "postgres://u:rahasia@db:5432/pos?sslmode=require&pool_max_conns=10&default_query_exec_mode=simple_protocol&statement_cache_capacity=0&search_path=pos"
+	if _, err := Baru(Konfig{Dir: t.TempDir(), DatabaseURL: dsn, PgDump: pgDumpPalsu(t)}); err != nil {
+		t.Fatalf("DSN valid bagi aplikasi tidak boleh ditolak: %v", err)
+	}
+	env, diabaikan, err := envDariDSN(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"default_query_exec_mode", "pool_max_conns", "search_path", "statement_cache_capacity"}; !slices.Equal(diabaikan, want) {
+		t.Errorf("diabaikan = %v, want %v", diabaikan, want)
+	}
+	if !slices.Contains(env, "PGSSLMODE=require") || !slices.Contains(env, "PGPASSWORD=rahasia") {
+		t.Errorf("parameter libpq harus tetap diteruskan: %v", env)
+	}
+}
+
+func TestSekaliMembatalkanDumpSetelahBatasWaktu(t *testing.T) {
+	p := pencadangUji(t, func(ctx context.Context, _, _ string) error {
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	p.Batas = 20 * time.Millisecond
+	_, err := p.Sekali(context.Background())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("batas waktu harus membatalkan dump, got %v", err)
+	}
+	if got := namaDi(t, p.Dir); len(got) != 0 {
+		t.Errorf("tidak boleh ada sisa berkas: %v", got)
+	}
+}
+
+func TestEnvAnakHanyaMeneruskanVariabelMinimal(t *testing.T) {
+	got := envAnak([]string{
+		"PATH=/usr/bin", "HOME=/home/app", "LANG=C", "LC_ALL=C", "PGSSLMODE=require", "PGHOST=lama",
+		"AUTH_SECRET=s", "DATABASE_URL=postgres://u:p@h/d", "ADDR=:8080", "BACKUP_DIR=/b",
+	}, []string{"PGHOST=baru"})
+	want := []string{"PATH=/usr/bin", "HOME=/home/app", "LANG=C", "LC_ALL=C", "PGSSLMODE=require", "PGHOST=lama", "PGHOST=baru"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v (PGHOST dari DSN harus terakhir agar menang)", got, want)
 	}
 }
 
 func TestEnvDariDSN(t *testing.T) {
 	ambil := func(dsn string) map[string]string {
 		t.Helper()
-		env, err := envDariDSN(dsn)
+		env, _, err := envDariDSN(dsn)
 		if err != nil {
 			t.Fatalf("%q: %v", dsn, err)
 		}
@@ -338,12 +412,12 @@ func TestEnvDariDSN(t *testing.T) {
 		"postgres://u:rahasia@db:port/pos", // port tidak valid
 		"host=db password='belum ditutup",
 		"bukan dsn",
-		"host=db rahasia_param=1 password=rahasia",
+		"password=rahasia host=d\x00b",
 	} {
-		_, err := envDariDSN(dsn)
+		_, _, err := envDariDSN(dsn)
 		if err == nil {
 			t.Errorf("%q harus ditolak", dsn)
-		} else if strings.Contains(err.Error(), "rahasia") && !strings.Contains(err.Error(), `"rahasia_param"`) {
+		} else if strings.Contains(err.Error(), "rahasia") {
 			t.Errorf("galat membocorkan DSN: %v", err)
 		}
 	}

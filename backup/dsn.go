@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sort"
 	"strings"
 )
 
@@ -39,30 +40,32 @@ var errDSN = errors.New("DATABASE_URL tidak bisa diterjemahkan untuk pg_dump")
 
 // envDariDSN menguraikan DSN (URL postgres:// atau key=value) menjadi daftar "PGxxx=nilai" untuk
 // proses pg_dump, termasuk sslmode dan sertifikat sehingga TLS yang dipakai aplikasi ikut dipakai dump.
-// Galat tidak pernah memuat nilai DSN, hanya nama kata kuncinya.
-func envDariDSN(dsn string) ([]string, error) {
+// Parameter yang tidak punya padanan libpq (mis. pool_max_conns, default_query_exec_mode, statement_cache_capacity
+// milik pgx, atau parameter runtime seperti search_path) tidak diteruskan; namanya dikembalikan terurut di
+// diabaikan agar bisa dicatat. Galat tidak pernah memuat nilai DSN, hanya nama kata kuncinya.
+func envDariDSN(dsn string) (env, diabaikan []string, err error) {
 	var kv map[string]string
-	var err error
 	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 		kv, err = uraiURL(dsn)
 	} else {
 		kv, err = uraiKeyValue(dsn)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var env []string
 	for k, v := range kv {
 		nama, ok := envLibpq[k]
 		if !ok {
-			return nil, fmt.Errorf("%w: parameter %q tidak didukung", errDSN, k)
+			diabaikan = append(diabaikan, k)
+			continue
 		}
 		if strings.ContainsAny(v, "\x00\r\n") {
-			return nil, fmt.Errorf("%w: nilai %q mengandung karakter terlarang", errDSN, k)
+			return nil, nil, fmt.Errorf("%w: nilai %q mengandung karakter terlarang", errDSN, k)
 		}
 		env = append(env, nama+"="+v)
 	}
-	return env, nil
+	sort.Strings(diabaikan)
+	return env, diabaikan, nil
 }
 
 func uraiURL(dsn string) (map[string]string, error) {

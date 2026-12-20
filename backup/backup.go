@@ -31,7 +31,12 @@ const (
 	sufiksSementara = ".tmp"
 	batasTmpUsang   = 24 * time.Hour
 	jedaUlang       = 15 * time.Minute
-	batasBawaan     = 30 * time.Minute
+)
+
+// Batas waktu satu pg_dump (BACKUP_TIMEOUT). Database besar yang dump-nya lebih lama perlu menaikkannya.
+const (
+	BatasBawaan = 30 * time.Minute
+	BatasMin    = time.Minute
 )
 
 var polaBerkas = regexp.MustCompile(`^pos-(\d{8}T\d{6}Z)\.dump$`)
@@ -43,11 +48,12 @@ type Konfig struct {
 	RetensiHari int           // BACKUP_RETENSI_HARI: cadangan lebih tua dari ini dihapus (yang terbaru selalu disimpan)
 	DatabaseURL string        // DATABASE_URL, diteruskan ke pg_dump lewat environment (bukan argumen)
 	PgDump      string        // lokasi pg_dump; kosong = "pg_dump" di PATH
+	Batas       time.Duration // BACKUP_TIMEOUT: batas waktu satu pg_dump; 0 = BatasBawaan
 }
 
 // DariEnv membaca konfigurasi cadangan. DatabaseURL diisi pemanggil.
 func DariEnv(getenv func(string) string) (Konfig, error) {
-	k := Konfig{Dir: strings.TrimSpace(getenv("BACKUP_DIR")), Interval: IntervalBawaan, RetensiHari: RetensiHariBawaan}
+	k := Konfig{Dir: strings.TrimSpace(getenv("BACKUP_DIR")), Interval: IntervalBawaan, RetensiHari: RetensiHariBawaan, Batas: BatasBawaan}
 	if k.Dir == "" {
 		return k, errors.New("BACKUP_DIR wajib diisi")
 	}
@@ -60,6 +66,16 @@ func DariEnv(getenv func(string) string) (Konfig, error) {
 			return k, fmt.Errorf("BACKUP_INTERVAL minimal %s", IntervalMin)
 		}
 		k.Interval = d
+	}
+	if s := strings.TrimSpace(getenv("BACKUP_TIMEOUT")); s != "" {
+		d, err := time.ParseDuration(s)
+		if err != nil {
+			return k, fmt.Errorf("BACKUP_TIMEOUT %q tidak valid (contoh: 30m)", s)
+		}
+		if d < BatasMin {
+			return k, fmt.Errorf("BACKUP_TIMEOUT minimal %s", BatasMin)
+		}
+		k.Batas = d
 	}
 	if s := strings.TrimSpace(getenv("BACKUP_RETENSI_HARI")); s != "" {
 		n, err := strconv.Atoi(s)
@@ -80,12 +96,12 @@ type Pencadang struct {
 	Dump      Pendump
 	Sekarang  func() time.Time              // bawaan time.Now
 	Log       func(format string, a ...any) // bawaan log.Printf
-	Batas     time.Duration                 // batas waktu satu cadangan; bawaan 30 menit
 	JedaUlang time.Duration                 // jeda mencoba lagi setelah gagal; bawaan 15 menit
 }
 
-// Baru memastikan pg_dump tersedia dan direktori tujuan bisa ditulis, supaya salah konfigurasi
-// gagal saat start dan bukan baru pada cadangan pertama.
+// Baru memastikan pg_dump tersedia, DATABASE_URL bisa diterjemahkan untuk pg_dump, dan direktori tujuan
+// bisa ditulis, supaya salah konfigurasi gagal saat start dan bukan baru pada cadangan pertama.
+// Parameter DSN yang tidak dipahami libpq (khusus pgx) diabaikan dan namanya dicatat ke log.
 func Baru(k Konfig) (*Pencadang, error) {
 	path := k.PgDump
 	if path == "" {
@@ -95,7 +111,17 @@ func Baru(k Konfig) (*Pencadang, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pg_dump tidak ditemukan (pasang klien PostgreSQL): %w", err)
 	}
+	if strings.TrimSpace(k.DatabaseURL) == "" {
+		return nil, errors.New("DATABASE_URL wajib diisi untuk backup")
+	}
+	_, diabaikan, err := envDariDSN(k.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
 	p := &Pencadang{Konfig: k, Dump: pgDump(lokasi)}
+	if len(diabaikan) > 0 {
+		p.log("backup: parameter DATABASE_URL tidak diteruskan ke pg_dump (khusus aplikasi): %s", strings.Join(diabaikan, ", "))
+	}
 	if err := p.siapkanDir(); err != nil {
 		return nil, err
 	}
@@ -151,7 +177,7 @@ func (p *Pencadang) Sekali(ctx context.Context) (string, error) {
 
 	batas := p.Batas
 	if batas <= 0 {
-		batas = batasBawaan
+		batas = BatasBawaan
 	}
 	ctx, batal := context.WithTimeout(ctx, batas)
 	defer batal()
@@ -283,16 +309,35 @@ func (p *Pencadang) Berkala(ctx context.Context) error {
 	}
 }
 
+// envAnak menyusun environment proses pg_dump: hanya variabel dasar proses (PATH, HOME, LANG, dst.) dan
+// variabel libpq (PG*, yang juga dibaca pgx sehingga dump terhubung seperti aplikasi), ditambah hasil
+// terjemahan DSN yang menimpa duplikatnya. Rahasia aplikasi (AUTH_SECRET, DATABASE_URL, ...) tidak diteruskan.
+func envAnak(environ, dariDSN []string) []string {
+	var out []string
+	for _, e := range environ {
+		nama, _, _ := strings.Cut(e, "=")
+		if strings.HasPrefix(nama, "PG") || strings.HasPrefix(nama, "LC_") {
+			out = append(out, e)
+			continue
+		}
+		switch nama {
+		case "PATH", "HOME", "LANG", "LANGUAGE", "TMPDIR", "TZ":
+			out = append(out, e)
+		}
+	}
+	return append(out, dariDSN...)
+}
+
 // pgDump membuat Pendump yang menjalankan pg_dump. Kredensial dikirim lewat environment proses anak
 // (bukan argumen) agar tidak terlihat di daftar proses.
 func pgDump(path string) Pendump {
 	return func(ctx context.Context, dsn, berkas string) error {
-		env, err := envDariDSN(dsn)
+		env, _, err := envDariDSN(dsn)
 		if err != nil {
 			return err
 		}
 		cmd := exec.CommandContext(ctx, path, "--format=custom", "--no-password", "--no-owner", "--no-acl", "--file="+berkas)
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = envAnak(os.Environ(), env)
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if err := cmd.Run(); err != nil {

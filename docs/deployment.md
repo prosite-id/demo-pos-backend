@@ -88,6 +88,19 @@ sudo install -d -o 10001 -g 10001 -m 700 /var/backups/pos   # atau isi BACKUP_HO
 - Kredensial dikirim ke `pg_dump` lewat environment (`PGPASSWORD`, `PGSSLMODE`, dst.), bukan argumen, dan memakai
   `DATABASE_URL` yang sama dengan aplikasi (TLS di staging/produksi ikut berlaku). Pakai akun database dengan
   hak baca saja bila memungkinkan.
+- Hanya `PATH`, `HOME`, `LANG`/`LC_*`, `TMPDIR`, `TZ`, dan variabel libpq `PG*` (ditambah hasil terjemahan
+  `DATABASE_URL`) yang diteruskan ke `pg_dump`; `AUTH_SECRET` dan variabel lain tidak ikut. Parameter
+  `DATABASE_URL` yang khusus pgx (mis. `pool_max_conns`, `statement_cache_capacity`, `search_path`) tidak
+  dipahami libpq: diabaikan dan namanya dicatat di log saat start. `DATABASE_URL` yang tidak bisa
+  diterjemahkan membuat layanan gagal saat start, bukan saat backup pertama.
+- Batas waktu satu dump `BACKUP_TIMEOUT` (bawaan 30 menit). Bila log menunjukkan `signal: killed` atau
+  `deadline exceeded`, naikkan nilainya (mis. `2h`).
+- Ukuran: retensi hanya berdasarkan umur, tanpa batas ukuran. Satu berkas lebih kecil dari database karena
+  format custom terkompresi, tetapi rasionya bergantung isi data: ukur dari berkas backup pertama
+  (bandingkan dengan `SELECT pg_size_pretty(pg_database_size(current_database()))`). Kebutuhan disk kira-kira
+  ukuran satu berkas x (`BACKUP_RETENSI_HARI` x 24 jam / `BACKUP_INTERVAL`) + satu berkas untuk dump yang
+  sedang berjalan. Pastikan volume `BACKUP_HOST_DIR` punya ruang lebih dan pantau pemakaiannya (`df`), karena
+  disk penuh membuat backup gagal.
 - Versi `pg_dump` di image (`postgresql16-client`) harus >= versi server PostgreSQL; naikkan paketnya di
   `Dockerfile` bila server lebih baru.
 - Kegagalan dicatat di log layanan (`docker compose logs backup`, cari `backup: GAGAL`) dan dicoba lagi tiap
