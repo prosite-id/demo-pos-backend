@@ -71,6 +71,32 @@ func (l *Layanan) Wajib(izin Izin, next http.Handler) http.Handler {
 	}))
 }
 
+// CabangPath membaca ID cabang dari path wildcard mux (mis. "/api/cabang/{id}/stok" -> CabangPath("id")).
+func CabangPath(nama string) func(*http.Request) (int64, bool) {
+	return func(r *http.Request) (int64, bool) {
+		id, err := strconv.ParseInt(r.PathValue(nama), 10, 64)
+		return id, err == nil && id > 0
+	}
+}
+
+// WajibCabang seperti Wajib, ditambah pemeriksaan cabang: Kasir/Kepala Toko hanya boleh mengakses
+// cabangnya sendiri, Owner semua cabang (403 bila tidak berhak, 400 bila ID cabang tidak terbaca).
+// Pakai ini (bukan Wajib saja) untuk setiap endpoint yang membaca/menulis data per cabang.
+func (l *Layanan) WajibCabang(izin Izin, cabang func(*http.Request) (int64, bool), next http.Handler) http.Handler {
+	return l.Wajib(izin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, ok := cabang(r)
+		if !ok {
+			tulisError(w, http.StatusBadRequest, "cabang tidak valid")
+			return
+		}
+		if !PenggunaDari(r.Context()).BolehCabang(id) {
+			tulisError(w, http.StatusForbidden, "tidak berhak mengakses cabang ini")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
 // Daftarkan memasang POST /api/login dan GET /api/me pada mux.
 func (l *Layanan) Daftarkan(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/login", l.handlerLogin)
@@ -109,6 +135,13 @@ func (l *Layanan) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		tulisError(w, http.StatusBadRequest, "nama_pengguna dan kata_sandi wajib diisi")
 		return
 	}
+	// Batas per IP melindungi CPU dari nama acak yang selalu baru (batas per akun tidak menangkapnya).
+	ip := l.ipKlien(r)
+	if sisa := l.batasIP.sisaKunci(ip); sisa > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(sisa/time.Second)+1))
+		tulisError(w, http.StatusTooManyRequests, (&TerkunciError{Sisa: sisa}).Error())
+		return
+	}
 	token, exp, u, err := l.Login(r.Context(), req.NamaPengguna, req.KataSandi)
 	var terkunci *TerkunciError
 	switch {
@@ -116,7 +149,11 @@ func (l *Layanan) handlerLogin(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Retry-After", strconv.Itoa(int(terkunci.Sisa/time.Second)+1))
 		tulisError(w, http.StatusTooManyRequests, terkunci.Error())
 	case errors.Is(err, ErrKredensial):
+		l.batasIP.catatGagal(ip)
 		tulisError(w, http.StatusUnauthorized, ErrKredensial.Error())
+	case errors.Is(err, ErrSibuk):
+		w.Header().Set("Retry-After", "1")
+		tulisError(w, http.StatusServiceUnavailable, ErrSibuk.Error())
 	case err != nil:
 		tulisError(w, http.StatusInternalServerError, "terjadi kesalahan server")
 	default:

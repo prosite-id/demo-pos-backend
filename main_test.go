@@ -1,9 +1,13 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"app/auth"
 )
 
 func TestHealthHandler(t *testing.T) {
@@ -12,5 +16,48 @@ func TestHealthHandler(t *testing.T) {
 	healthHandler(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+}
+
+type storeKosong struct{}
+
+func (storeKosong) PenggunaByNama(context.Context, string) (*auth.Pengguna, error) {
+	return nil, auth.ErrTidakDitemukan
+}
+func (storeKosong) PenggunaByID(context.Context, int64) (*auth.Pengguna, error) {
+	return nil, auth.ErrTidakDitemukan
+}
+
+func TestNewMuxMemasangAutentikasi(t *testing.T) {
+	penanda, err := auth.NewPenanda(strings.Repeat("r", auth.MinPanjangRahasia))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := auth.NewLayanan(storeKosong{}, penanda, auth.Opsi{Iterasi: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := newMux(l)
+	for _, c := range []struct {
+		metode, path, body string
+		want               int
+	}{
+		{"GET", "/health", "", 200},
+		{"GET", "/api/me", "", 401},
+		{"POST", "/api/login", `{"nama_pengguna":"tidak.ada","kata_sandi":"x"}`, 401},
+		{"POST", "/api/login", `{}`, 400},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(c.metode, c.path, strings.NewReader(c.body)))
+		if rec.Code != c.want {
+			t.Errorf("%s %s: got %d, want %d", c.metode, c.path, rec.Code, c.want)
+		}
+	}
+}
+
+func TestJalankanMenolakRahasiaKosong(t *testing.T) {
+	t.Setenv("AUTH_SECRET", "")
+	if err := jalankan(); err == nil {
+		t.Fatal("AUTH_SECRET kosong harus ditolak")
 	}
 }
