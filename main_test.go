@@ -10,6 +10,7 @@ import (
 
 	"app/auth"
 	"app/pembatalan"
+	"app/pembelian"
 	"app/penjualan"
 	"app/produk"
 )
@@ -41,7 +42,7 @@ func TestNewMuxMemasangAutentikasi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(l, produk.StoreSQL{}, penjualan.StoreSQL{}, pembatalan.StoreSQL{})
+	mux := newMux(l, produk.StoreSQL{}, penjualan.StoreSQL{}, pembatalan.StoreSQL{}, pembelian.StoreSQL{})
 	for _, c := range []struct {
 		metode, path, body string
 		want               int
@@ -57,6 +58,10 @@ func TestNewMuxMemasangAutentikasi(t *testing.T) {
 		{"POST", "/api/cabang/1/transaksi/1/pembatalan", `{}`, 401},
 		{"GET", "/api/cabang/1/pembatalan", "", 401},
 		{"POST", "/api/cabang/1/pembatalan/1/putusan", `{}`, 401},
+		{"POST", "/api/supplier", `{}`, 401},
+		{"GET", "/api/supplier", "", 401},
+		{"POST", "/api/cabang/1/po", `{}`, 401},
+		{"POST", "/api/cabang/1/po/1/penerimaan", `{}`, 401},
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(c.metode, c.path, strings.NewReader(c.body)))

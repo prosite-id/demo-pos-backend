@@ -36,7 +36,11 @@ const (
 	IzinStokTransfer      Izin = "stok.transfer"
 	IzinPembatalanSetujui Izin = "pembatalan.setujui"
 
+	// Kepala Toko dan Owner: PO supplier per cabang (memuat harga beli). Penerimaan barang memakai IzinStokMasuk.
+	IzinPembelianKelola Izin = "pembelian.kelola"
+
 	// Owner.
+	IzinSupplierKelola       Izin = "supplier.kelola"
 	IzinDashboardSemuaCabang Izin = "dashboard.semua_cabang"
 	IzinProdukKelola         Izin = "produk.kelola"
 	IzinHargaKelola          Izin = "harga.kelola"
@@ -55,11 +59,13 @@ var izinPeran = map[Peran]map[Izin]bool{
 	),
 	PeranKepalaToko: setIzin(
 		IzinStokMasuk, IzinStokOpname, IzinStokTransfer, IzinPembatalanSetujui, IzinProdukLihat,
+		IzinPembelianKelola,
 	),
 	PeranOwner: setIzin(
 		IzinDashboardSemuaCabang, IzinProdukKelola, IzinHargaKelola, IzinPromoKelola,
 		IzinLaporanOmzet, IzinLaporanHPP, IzinLaporanLabaKotor,
 		IzinPembatalanSetujui, IzinProdukLihat,
+		IzinPembelianKelola, IzinSupplierKelola,
 	),
 }
 

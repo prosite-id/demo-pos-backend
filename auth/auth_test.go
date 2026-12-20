@@ -92,6 +92,16 @@ func TestMatriksIzinTigaPeran(t *testing.T) {
 			t.Errorf("owner seharusnya boleh %s", i)
 		}
 	}
+	// Pembelian: Kasir tidak punya akses (PO memuat harga beli); supplier hanya dikelola Owner.
+	if PeranKasir.Boleh(IzinPembelianKelola) || PeranKasir.Boleh(IzinSupplierKelola) {
+		t.Error("kasir tidak boleh mengakses pembelian/supplier")
+	}
+	if !PeranKepalaToko.Boleh(IzinPembelianKelola) || PeranKepalaToko.Boleh(IzinSupplierKelola) {
+		t.Error("kepala toko boleh mengelola PO, tetapi tidak boleh mengelola supplier")
+	}
+	if !PeranOwner.Boleh(IzinPembelianKelola) || !PeranOwner.Boleh(IzinSupplierKelola) {
+		t.Error("owner seharusnya boleh mengelola PO dan supplier")
+	}
 	// Semua peran boleh melihat produk, tetapi hanya Owner yang mengelola produk dan harga.
 	for _, p := range []Peran{PeranKasir, PeranKepalaToko, PeranOwner} {
 		if !p.Boleh(IzinProdukLihat) {
