@@ -13,6 +13,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // mendaftarkan driver database/sql "pgx"
 
 	"app/auth"
+	"app/laporan"
 	"app/pembatalan"
 	"app/pembelian"
 	"app/penjualan"
@@ -29,9 +30,10 @@ func healthHandler(w http.ResponseWriter, _ *http.Request) {
 
 // newMux memasang /health, endpoint autentikasi (/api/login, /api/me), API master produk (/api/produk),
 // API transaksi penjualan (/api/cabang/{id}/transaksi), API void/refund (/api/cabang/{id}/pembatalan),
-// serta API supplier, PO, dan penerimaan barang (/api/supplier, /api/cabang/{id}/po).
+// API supplier, PO, dan penerimaan barang (/api/supplier, /api/cabang/{id}/po),
+// serta laporan omzet, HPP, dan laba kotor (/api/laporan/laba).
 // Endpoint bisnis berikutnya wajib dibungkus l.Wajib / l.WajibCabang.
-func newMux(l *auth.Layanan, ps produk.Store, js penjualan.Store, bs pembatalan.Store, ms pembelian.Store) *http.ServeMux {
+func newMux(l *auth.Layanan, ps produk.Store, js penjualan.Store, bs pembatalan.Store, ms pembelian.Store, rs laporan.Store) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler)
 	l.Daftarkan(mux)
@@ -39,6 +41,7 @@ func newMux(l *auth.Layanan, ps produk.Store, js penjualan.Store, bs pembatalan.
 	penjualan.Daftarkan(mux, l, js)
 	pembatalan.Daftarkan(mux, l, bs)
 	pembelian.Daftarkan(mux, l, ms)
+	laporan.Daftarkan(mux, l, rs)
 	return mux
 }
 
@@ -69,7 +72,7 @@ func jalankan() error {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: newMux(l, produk.StoreSQL{DB: db}, penjualan.StoreSQL{DB: db}, pembatalan.StoreSQL{DB: db}, pembelian.StoreSQL{DB: db}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: newMux(l, produk.StoreSQL{DB: db}, penjualan.StoreSQL{DB: db}, pembatalan.StoreSQL{DB: db}, pembelian.StoreSQL{DB: db}, laporan.StoreSQL{DB: db}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	log.Printf("mendengarkan di %s", addr)
 	return srv.ListenAndServe()
 }
