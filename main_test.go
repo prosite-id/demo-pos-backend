@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"app/auth"
+	"app/produk"
 )
 
 func TestHealthHandler(t *testing.T) {
@@ -38,7 +39,7 @@ func TestNewMuxMemasangAutentikasi(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := newMux(l)
+	mux := newMux(l, produk.StoreSQL{})
 	for _, c := range []struct {
 		metode, path, body string
 		want               int
@@ -47,6 +48,9 @@ func TestNewMuxMemasangAutentikasi(t *testing.T) {
 		{"GET", "/api/me", "", 401},
 		{"POST", "/api/login", `{"nama_pengguna":"tidak.ada","kata_sandi":"x"}`, 401},
 		{"POST", "/api/login", `{}`, 400},
+		{"GET", "/api/produk", "", 401},
+		{"POST", "/api/produk", `{}`, 401},
+		{"GET", "/api/cabang/1/produk", "", 401},
 	} {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(c.metode, c.path, strings.NewReader(c.body)))

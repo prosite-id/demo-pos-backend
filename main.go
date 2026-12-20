@@ -13,6 +13,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // mendaftarkan driver database/sql "pgx"
 
 	"app/auth"
+	"app/produk"
 )
 
 // driverDB adalah nama driver database/sql untuk PostgreSQL (didaftarkan oleh impor pgx di atas).
@@ -23,12 +24,13 @@ func healthHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("ok"))
 }
 
-// newMux memasang /health dan endpoint autentikasi (/api/login, /api/me).
+// newMux memasang /health, endpoint autentikasi (/api/login, /api/me), dan API master produk (/api/produk).
 // Endpoint bisnis berikutnya wajib dibungkus l.Wajib / l.WajibCabang.
-func newMux(l *auth.Layanan) *http.ServeMux {
+func newMux(l *auth.Layanan, ps produk.Store) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", healthHandler)
 	l.Daftarkan(mux)
+	produk.Daftarkan(mux, l, ps)
 	return mux
 }
 
@@ -59,7 +61,7 @@ func jalankan() error {
 	if addr == "" {
 		addr = ":8080"
 	}
-	srv := &http.Server{Addr: addr, Handler: newMux(l), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: newMux(l, produk.StoreSQL{DB: db}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 	log.Printf("mendengarkan di %s", addr)
 	return srv.ListenAndServe()
 }

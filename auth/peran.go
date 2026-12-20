@@ -27,6 +27,9 @@ const (
 	IzinStrukCetak       Izin = "struk.cetak"
 	IzinPembatalanAjukan Izin = "pembatalan.ajukan"
 
+	// Semua peran: mencari/membaca produk (tanpa harga beli; produk nonaktif hanya untuk Owner).
+	IzinProdukLihat Izin = "produk.lihat"
+
 	// Kepala Toko.
 	IzinStokMasuk         Izin = "stok.masuk"
 	IzinStokOpname        Izin = "stok.opname"
@@ -48,15 +51,15 @@ const (
 var izinPeran = map[Peran]map[Izin]bool{
 	PeranKasir: setIzin(
 		IzinShiftBuka, IzinShiftTutup, IzinTransaksiJual, IzinTransaksiTahan,
-		IzinStrukCetak, IzinPembatalanAjukan,
+		IzinStrukCetak, IzinPembatalanAjukan, IzinProdukLihat,
 	),
 	PeranKepalaToko: setIzin(
-		IzinStokMasuk, IzinStokOpname, IzinStokTransfer, IzinPembatalanSetujui,
+		IzinStokMasuk, IzinStokOpname, IzinStokTransfer, IzinPembatalanSetujui, IzinProdukLihat,
 	),
 	PeranOwner: setIzin(
 		IzinDashboardSemuaCabang, IzinProdukKelola, IzinHargaKelola, IzinPromoKelola,
 		IzinLaporanOmzet, IzinLaporanHPP, IzinLaporanLabaKotor,
-		IzinPembatalanSetujui,
+		IzinPembatalanSetujui, IzinProdukLihat,
 	),
 }
 
