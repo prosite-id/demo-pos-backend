@@ -1,4 +1,5 @@
 DROP TABLE IF EXISTS mutasi_stok;
+DROP FUNCTION IF EXISTS mutasi_stok_tolak_ubah();
 DROP TABLE IF EXISTS permintaan_pembatalan;
 DROP TABLE IF EXISTS pembayaran;
 DROP TABLE IF EXISTS transaksi_item;
