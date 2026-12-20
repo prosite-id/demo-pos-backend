@@ -77,6 +77,43 @@ func (s StoreSQL) Buat(ctx context.Context, b Baru) (*Produk, error) {
 	return p, nil
 }
 
+// BuatBanyak menyimpan semua produk beserta baris produk_cabang-nya dalam satu transaksi. Barcode yang sudah
+// ada dilewati lewat ON CONFLICT DO NOTHING (transaksi tetap sehat) lalu seluruh transaksi dibatalkan.
+func (s StoreSQL) BuatBanyak(ctx context.Context, bs []Baru) ([]string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("produk: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op setelah Commit
+	var kembar []string
+	for _, b := range bs {
+		var id int64
+		err := tx.QueryRowContext(ctx,
+			`INSERT INTO produk (barcode, nama, satuan, harga_beli, harga_jual) VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (barcode) DO NOTHING RETURNING id`,
+			b.Barcode, b.Nama, b.Satuan, b.HargaBeli, b.HargaJual).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			kembar = append(kembar, b.Barcode)
+			continue
+		}
+		if err != nil {
+			return nil, petakanError(err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO produk_cabang (cabang_id, produk_id, stok_minimum) SELECT id, $1, $2 FROM cabang WHERE aktif`,
+			id, b.StokMinimum); err != nil {
+			return nil, petakanError(err)
+		}
+	}
+	if len(kembar) > 0 {
+		return kembar, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("produk: %w", err)
+	}
+	return nil, nil
+}
+
 func (s StoreSQL) Ubah(ctx context.Context, id int64, u Perubahan) (*Produk, error) {
 	p, err := pindaiProduk(s.DB.QueryRowContext(ctx,
 		`UPDATE produk SET barcode = COALESCE($2, barcode), nama = COALESCE($3, nama), satuan = COALESCE($4, satuan),
