@@ -142,7 +142,7 @@ func jalankan(args []string) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Addr: k.Addr, Handler: newMux(l, produk.StoreSQL{DB: db}, penjualan.StoreSQL{DB: db}, pembatalan.StoreSQL{DB: db}, pembelian.StoreSQL{DB: db}, laporan.StoreSQL{DB: db}), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+	srv := &http.Server{Addr: k.Addr, Handler: newCompatHandler(db, l, newMux(l, produk.StoreSQL{DB: db}, penjualan.StoreSQL{DB: db}, pembatalan.StoreSQL{DB: db}, pembelian.StoreSQL{DB: db}, laporan.StoreSQL{DB: db})), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
 
 	// Berhenti dengan anggun pada SIGTERM/SIGINT (deploy ulang) agar request berjalan sempat selesai.
 	sinyal, berhenti := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
