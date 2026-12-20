@@ -1,5 +1,3 @@
-// Package auth berisi autentikasi (kata sandi, token sesi, PIN supervisor) dan hak akses
-// tiga peran POS Modern: Kasir, Kepala Toko, dan Owner.
 package auth
 
 // Peran sama dengan nilai kolom pengguna.peran di migrasi.

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -120,6 +121,20 @@ func ipDariRemoteAddr(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// IPDariXForwardedFor memakai entri TERAKHIR X-Forwarded-For (yang ditambahkan oleh satu reverse
+// proxy tepercaya; entri sebelumnya bisa dipalsukan klien). Bila header kosong/bukan IP, kembali
+// ke alamat koneksi. Pakai hanya bila server memang di belakang proxy tersebut.
+func IPDariXForwardedFor(r *http.Request) string {
+	xff := r.Header.Get("X-Forwarded-For")
+	if xff != "" {
+		akhir := strings.TrimSpace(xff[strings.LastIndexByte(xff, ',')+1:])
+		if ip := net.ParseIP(akhir); ip != nil {
+			return ip.String()
+		}
+	}
+	return ipDariRemoteAddr(r)
 }
 
 // HashSandi membuat hash kata sandi/PIN dengan pengaturan layanan ini (untuk pembuatan akun).
@@ -310,15 +325,27 @@ func (b *pembatas) bersihkan(now time.Time) {
 	}
 }
 
-// buangSatuTakTerkunci membuang satu entri yang tidak sedang mengunci; false bila semuanya terkunci.
+// buangSatuTakTerkunci membuang satu entri yang tidak sedang mengunci, dipilih yang hitungan
+// gagalnya paling kecil (agar hitungan akun yang sedang diserang paling akhir terbuang);
+// false bila semuanya terkunci.
 func (b *pembatas) buangSatuTakTerkunci(now time.Time) bool {
+	var (
+		kunciBuang string
+		ketemu     bool
+		terkecil   int
+	)
 	for key, e := range b.entri {
-		if !now.Before(e.sampai) {
-			delete(b.entri, key)
-			return true
+		if now.Before(e.sampai) {
+			continue
+		}
+		if !ketemu || e.gagal < terkecil {
+			kunciBuang, terkecil, ketemu = key, e.gagal, true
 		}
 	}
-	return false
+	if ketemu {
+		delete(b.entri, kunciBuang)
+	}
+	return ketemu
 }
 
 func (b *pembatas) reset(k string) {

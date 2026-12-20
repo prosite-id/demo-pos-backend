@@ -7,13 +7,15 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
+
+	_ "github.com/jackc/pgx/v5/stdlib" // mendaftarkan driver database/sql "pgx"
 
 	"app/auth"
 )
 
-// driverDB adalah nama driver database/sql untuk PostgreSQL. Driver belum menjadi dependensi
-// repo ini: tambahkan impor kosongnya di sini (mis. pgx stdlib) saat dependensi disetujui.
+// driverDB adalah nama driver database/sql untuk PostgreSQL (didaftarkan oleh impor pgx di atas).
 const driverDB = "pgx"
 
 func healthHandler(w http.ResponseWriter, _ *http.Request) {
@@ -45,7 +47,11 @@ func jalankan() error {
 	if err := db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database tidak terjangkau: %w", err)
 	}
-	l, err := auth.NewLayanan(auth.StoreSQL{DB: db}, penanda, auth.Opsi{})
+	opsi := auth.Opsi{}
+	if strings.EqualFold(os.Getenv("TRUST_X_FORWARDED_FOR"), "true") {
+		opsi.IPKlien = auth.IPDariXForwardedFor
+	}
+	l, err := auth.NewLayanan(auth.StoreSQL{DB: db}, penanda, opsi)
 	if err != nil {
 		return err
 	}

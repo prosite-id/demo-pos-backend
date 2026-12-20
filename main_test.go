@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,6 +54,14 @@ func TestNewMuxMemasangAutentikasi(t *testing.T) {
 			t.Errorf("%s %s: got %d, want %d", c.metode, c.path, rec.Code, c.want)
 		}
 	}
+}
+
+func TestDriverPgxTerdaftar(t *testing.T) {
+	db, err := sql.Open(driverDB, "postgres://u:p@127.0.0.1:1/db")
+	if err != nil {
+		t.Fatalf("driver %q harus terdaftar: %v", driverDB, err)
+	}
+	_ = db.Close()
 }
 
 func TestJalankanMenolakRahasiaKosong(t *testing.T) {
