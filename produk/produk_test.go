@@ -60,6 +60,27 @@ func (s *storeMemori) Buat(_ context.Context, b Baru) (*Produk, error) {
 	return &c, nil
 }
 
+func (s *storeMemori) BuatBanyak(ctx context.Context, bs []Baru) ([]string, error) {
+	if s.gagal != nil {
+		return nil, s.gagal
+	}
+	var kembar []string
+	for _, b := range bs {
+		if s.kembar(b.Barcode, 0) {
+			kembar = append(kembar, b.Barcode)
+		}
+	}
+	if len(kembar) > 0 {
+		return kembar, nil
+	}
+	for _, b := range bs {
+		if _, err := s.Buat(ctx, b); err != nil {
+			return nil, err
+		}
+	}
+	return nil, nil
+}
+
 func (s *storeMemori) Ubah(_ context.Context, id int64, u Perubahan) (*Produk, error) {
 	if s.gagal != nil {
 		return nil, s.gagal

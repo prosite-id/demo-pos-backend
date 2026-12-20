@@ -110,6 +110,9 @@ type Filter struct {
 // HargaBeli selalu diisi oleh Store; handler yang menyembunyikannya.
 type Store interface {
 	Buat(ctx context.Context, b Baru) (*Produk, error)
+	// BuatBanyak membuat semua produk dalam satu transaksi (semua-atau-tidak-sama-sekali). Bila ada barcode
+	// yang sudah dipakai, tidak ada yang disimpan dan barcode-barcode itu dikembalikan di kembar.
+	BuatBanyak(ctx context.Context, bs []Baru) (kembar []string, err error)
 	Ubah(ctx context.Context, id int64, p Perubahan) (*Produk, error)
 	Ambil(ctx context.Context, id int64) (*Produk, error)
 	AmbilBarcode(ctx context.Context, barcode string) (*Produk, error)
@@ -130,6 +133,7 @@ func Daftarkan(mux *http.ServeMux, l *auth.Layanan, s Store) {
 	h := &handler{l: l, s: s}
 	cabang := auth.CabangPath("id")
 	mux.Handle("POST /api/produk", l.Wajib(auth.IzinProdukKelola, http.HandlerFunc(h.buat)))
+	mux.Handle("POST /api/produk/impor", l.Wajib(auth.IzinProdukKelola, http.HandlerFunc(h.impor)))
 	mux.Handle("GET /api/produk", l.Wajib(auth.IzinProdukLihat, http.HandlerFunc(h.daftar)))
 	mux.Handle("GET /api/produk/barcode/{barcode}", l.Wajib(auth.IzinProdukLihat, http.HandlerFunc(h.ambilBarcode)))
 	mux.Handle("GET /api/produk/{id}", l.Wajib(auth.IzinProdukLihat, http.HandlerFunc(h.ambil)))
