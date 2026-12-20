@@ -6,7 +6,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/app .
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
+RUN apk add --no-cache ca-certificates tzdata postgresql16-client && adduser -D -u 10001 app
 COPY --from=build /out/app /usr/local/bin/app
 USER app
 EXPOSE 8080

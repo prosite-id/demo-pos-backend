@@ -69,7 +69,45 @@ INSERT INTO schema_migrations(versi) VALUES ('0001_skema_multi_cabang') ON CONFL
 
 Tandai hanya versi yang benar-benar sudah terpasang penuh; versi yang belum akan diterapkan oleh `app migrate`.
 
+## Backup database otomatis
+
+Layanan `backup` di `docker-compose.yml` menjalankan `app backup-berkala`: `pg_dump` (format custom) setiap
+`BACKUP_INTERVAL` (bawaan 24 jam) ke direktori `BACKUP_DIR`, lalu menghapus backup yang lebih tua dari
+`BACKUP_RETENSI_HARI` (bawaan 14 hari; backup terbaru selalu disimpan). Layanan ini start setelah migrasi sukses
+dan ikut `docker compose up -d`. Backup pertama dibuat saat start bila belum ada backup dalam satu interval,
+jadi deploy ulang tidak membuat backup ganda.
+
+Persiapan di server (sekali saja), karena container berjalan sebagai uid 10001:
+
+```sh
+sudo install -d -o 10001 -g 10001 -m 700 /var/backups/pos   # atau isi BACKUP_HOST_DIR di env compose
+```
+
+- Nama berkas `pos-YYYYMMDDTHHMMSSZ.dump` (UTC), izin `0600`. Ditulis ke `.dump.tmp` dulu lalu di-rename, jadi
+  berkas `.dump` selalu utuh. Isinya data pelanggan dan hash kata sandi: perlakukan sebagai rahasia.
+- Kredensial dikirim ke `pg_dump` lewat environment (`PGPASSWORD`, `PGSSLMODE`, dst.), bukan argumen, dan memakai
+  `DATABASE_URL` yang sama dengan aplikasi (TLS di staging/produksi ikut berlaku). Pakai akun database dengan
+  hak baca saja bila memungkinkan.
+- Versi `pg_dump` di image (`postgresql16-client`) harus >= versi server PostgreSQL; naikkan paketnya di
+  `Dockerfile` bila server lebih baru.
+- Kegagalan dicatat di log layanan (`docker compose logs backup`, cari `backup: GAGAL`) dan dicoba lagi tiap
+  15 menit. Pantau log tersebut atau umur berkas terbaru di direktori backup.
+- Backup sekali jalan (mis. sebelum rollback migrasi): `ENV_FILE=... docker compose run --rm backup backup`.
+
+Pemulihan (ke database kosong, mis. staging, untuk menguji backup secara berkala):
+
+```sh
+pg_restore --no-owner --no-acl --exit-on-error --dbname="$DATABASE_URL" /var/backups/pos/pos-<waktu>.dump
+```
+
+Gunakan `--clean --if-exists` hanya bila sengaja menimpa database yang berisi data. Hentikan layanan `app`
+selama pemulihan ke database produksi.
+
+Backup di sini hanya salinan di host yang sama. Salinan di luar server (object storage, snapshot disk, atau
+rsync ke mesin lain) dan enkripsinya diatur di infrastruktur; tanpa itu backup tidak melindungi dari kehilangan
+server/disk.
+
 ## Di luar lingkup repo ini
 
-Penyediaan server/VM, DNS, sertifikat TLS, reverse proxy, backup database, dan pipeline CI/CD yang memicu
-deploy diatur di infrastruktur, bukan di repositori ini.
+Penyediaan server/VM, DNS, sertifikat TLS, reverse proxy, penyimpanan backup di luar server, dan pipeline CI/CD
+yang memicu deploy diatur di infrastruktur, bukan di repositori ini.
