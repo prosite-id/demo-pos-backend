@@ -84,16 +84,17 @@ func jalankan(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) > 0 {
+		if args[0] == "migrate" {
+			// Job migrasi tidak memakai AUTH_SECRET sehingga tidak mewajibkannya.
+			return migrasiDB(k)
+		}
+		return fmt.Errorf("perintah %q tidak dikenal (satu-satunya: migrate)", args[0])
+	}
 	// Rahasia divalidasi sebelum menyentuh database agar salah konfigurasi gagal cepat.
 	penanda, err := auth.NewPenanda(k.AuthSecret)
 	if err != nil {
 		return fmt.Errorf("AUTH_SECRET: %w", err)
-	}
-	if len(args) > 0 {
-		if args[0] == "migrate" {
-			return migrasiDB(k)
-		}
-		return fmt.Errorf("perintah %q tidak dikenal (satu-satunya: migrate)", args[0])
 	}
 	db, err := bukaDB(k.DatabaseURL)
 	if err != nil {

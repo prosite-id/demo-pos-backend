@@ -2,8 +2,9 @@ package main
 
 import (
 	"fmt"
-	"net/url"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Nilai APP_ENV yang dikenal. Kosong dianggap pengembangan lokal.
@@ -25,8 +26,8 @@ type konfigurasi struct {
 // terkelola true untuk staging/produksi: environment yang dipakai bersama dan harus aman secara bawaan.
 func (k konfigurasi) terkelola() bool { return k.Env != envPengembangan }
 
-// muatKonfigurasi membaca dan memvalidasi konfigurasi. Di staging/produksi koneksi database tanpa TLS
-// (sslmode=disable) ditolak kecuali DATABASE_TLS_OPSIONAL=true (mis. database di jaringan privat yang sama).
+// muatKonfigurasi membaca dan memvalidasi konfigurasi. Di staging/produksi koneksi database yang tidak
+// memaksa TLS ditolak kecuali DATABASE_TLS_OPSIONAL=true (mis. database di jaringan privat yang sama).
 func muatKonfigurasi(getenv func(string) string) (konfigurasi, error) {
 	k := konfigurasi{
 		Env:         strings.ToLower(strings.TrimSpace(getenv("APP_ENV"))),
@@ -48,17 +49,25 @@ func muatKonfigurasi(getenv func(string) string) (konfigurasi, error) {
 	if k.DatabaseURL == "" {
 		return k, fmt.Errorf("DATABASE_URL wajib diisi")
 	}
-	if k.terkelola() && !strings.EqualFold(getenv("DATABASE_TLS_OPSIONAL"), "true") && tanpaTLS(k.DatabaseURL) {
-		return k, fmt.Errorf("DATABASE_URL memakai sslmode=disable di %s; aktifkan TLS atau set DATABASE_TLS_OPSIONAL=true", k.Env)
+	if k.terkelola() && !strings.EqualFold(getenv("DATABASE_TLS_OPSIONAL"), "true") {
+		if err := pastikanTLS(k.DatabaseURL); err != nil {
+			return k, fmt.Errorf("%w (env %s)", err, k.Env)
+		}
 	}
 	return k, nil
 }
 
-// tanpaTLS true bila URL PostgreSQL secara eksplisit mematikan TLS.
-func tanpaTLS(dsn string) bool {
-	u, err := url.Parse(dsn)
+// pastikanTLS menolak DSN (URL maupun key=value, termasuk bawaan PGSSLMODE) yang tidak memaksa TLS.
+// Hanya sslmode require/verify-ca/verify-full yang lolos: disable tidak memakai TLS, sedangkan allow dan
+// prefer (bawaan bila sslmode kosong) punya fallback ke plaintext sehingga tampak di Fallbacks.
+func pastikanTLS(dsn string) error {
+	cfg, err := pgconn.ParseConfig(dsn)
 	if err != nil {
-		return false
+		// Galat pgx sudah menyamarkan kata sandi.
+		return fmt.Errorf("DATABASE_URL tidak valid: %w", err)
 	}
-	return u.Query().Get("sslmode") == "disable"
+	if cfg.TLSConfig == nil || len(cfg.Fallbacks) > 0 {
+		return fmt.Errorf("DATABASE_URL tidak memaksa TLS; pakai sslmode=require, verify-ca, atau verify-full (atau set DATABASE_TLS_OPSIONAL=true)")
+	}
+	return nil
 }
