@@ -68,6 +68,8 @@ func (s *storeMemori) DaftarSupplier(_ context.Context, semua bool) ([]Supplier,
 func (s *storeMemori) BuatPO(_ context.Context, p Pesanan) (*PO, error) {
 	sp, ok := s.supplier[p.SupplierID]
 	switch {
+	case p.CabangID != 1 && p.CabangID != 2: // hanya cabang 1 dan 2 yang ada
+		return nil, ErrCabangTidakAda
 	case !ok:
 		return nil, ErrSupplierTidakAda
 	case !sp.Aktif:
@@ -280,6 +282,14 @@ func TestOwnerBolehBuatPOCabangMana_Pun(t *testing.T) {
 	}
 }
 
+// Owner boleh mengakses semua ID cabang, jadi cabang yang tidak ada harus 404, bukan 500.
+func TestBuatPOCabangTidakAda(t *testing.T) {
+	e := siapkan(t)
+	if rec, _ := e.minta("POST", idOwner, "/api/cabang/99/po", poDua); rec.Code != 404 {
+		t.Errorf("cabang tak ada: got %d (%s), want 404", rec.Code, rec.Body)
+	}
+}
+
 // ---------------------------------------------------------------- supplier
 
 func TestSupplierBuatUbahDaftar(t *testing.T) {
@@ -361,6 +371,7 @@ func TestBuatPOValidasi(t *testing.T) {
 		"supplier kosong":     {`{"item":[{"produk_id":1,"qty":1,"harga_beli":1}]}`, 400},
 		"qty nol":             {item(`{"produk_id":1,"qty":0,"harga_beli":1}`), 400},
 		"qty terlalu besar":   {item(`{"produk_id":1,"qty":100001,"harga_beli":1}`), 400},
+		"harga nol":           {item(`{"produk_id":1,"qty":1,"harga_beli":0}`), 400},
 		"harga negatif":       {item(`{"produk_id":1,"qty":1,"harga_beli":-1}`), 400},
 		"harga terlalu besar": {item(`{"produk_id":1,"qty":1,"harga_beli":1000000001}`), 400},
 		"produk ganda":        {item(`{"produk_id":1,"qty":1,"harga_beli":1},{"produk_id":1,"qty":2,"harga_beli":1}`), 400},
@@ -433,9 +444,12 @@ func TestPenerimaanParsialLaluPenuh(t *testing.T) {
 	e := siapkan(t)
 	e.buatPO(t)
 
-	// Penerimaan sebagian: produk 1 diterima 4 dari 10 dengan harga beli baru.
+	// Harga beli PO produk 1 diubah dulu agar terlihat bahwa penerimaan memperbarui harga beli produk.
+	e.store.po[1].Item[0].HargaBeli = 3000
+
+	// Penerimaan sebagian: produk 1 diterima 4 dari 10.
 	rec, m := e.minta("POST", idKepalaToko, "/api/cabang/1/po/1/penerimaan",
-		`{"item":[{"produk_id":1,"qty":4,"harga_beli":3000}],"catatan":"  kiriman pagi "}`)
+		`{"item":[{"produk_id":1,"qty":4}],"catatan":"  kiriman pagi "}`)
 	if rec.Code != 201 || m["status_po"] != "diterima_sebagian" || m["catatan"] != "kiriman pagi" {
 		t.Fatalf("terima sebagian: %d %s", rec.Code, rec.Body)
 	}
@@ -461,7 +475,7 @@ func TestPenerimaanParsialLaluPenuh(t *testing.T) {
 		t.Errorf("penerimaan gagal mengubah stok: %d", got)
 	}
 
-	// Sisa diterima tanpa harga_beli: memakai harga di PO. Produk 2 belum punya stok di cabang 1.
+	// Sisa diterima. Produk 2 belum punya stok di cabang 1.
 	rec, m = e.minta("POST", idKepalaToko, "/api/cabang/1/po/1/penerimaan",
 		`{"item":[{"produk_id":1,"qty":6},{"produk_id":2,"qty":5}]}`)
 	if rec.Code != 201 || m["status_po"] != "diterima" {
@@ -470,8 +484,8 @@ func TestPenerimaanParsialLaluPenuh(t *testing.T) {
 	if e.store.produk[1].Stok[1] != 20 || e.store.produk[2].Stok[1] != 5 {
 		t.Errorf("stok akhir: %v %v", e.store.produk[1].Stok, e.store.produk[2].Stok)
 	}
-	if e.store.produk[1].HargaBeli != 2800 {
-		t.Errorf("harga beli produk 1 = %d, want harga PO 2800", e.store.produk[1].HargaBeli)
+	if e.store.produk[1].HargaBeli != 3000 {
+		t.Errorf("harga beli produk 1 = %d, want harga PO 3000", e.store.produk[1].HargaBeli)
 	}
 	if len(e.store.mutasi) != 3 {
 		t.Errorf("mutasi = %d, want 3 (satu per produk per penerimaan)", len(e.store.mutasi))
@@ -504,7 +518,8 @@ func TestPenerimaanValidasi(t *testing.T) {
 	}{
 		"tanpa item":         {"/api/cabang/1/po/1/penerimaan", `{"item":[]}`, 400},
 		"qty nol":            {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":0}]}`, 400},
-		"harga negatif":      {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1,"harga_beli":-5}]}`, 400},
+		"override harga":     {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1,"harga_beli":0}]}`, 400},
+		"override harga 2":   {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1,"harga_beli":3000}]}`, 400},
 		"produk ganda":       {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1},{"produk_id":1,"qty":1}]}`, 400},
 		"catatan panjang":    {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1}],"catatan":"` + strings.Repeat("a", 501) + `"}`, 400},
 		"field asing":        {"/api/cabang/1/po/1/penerimaan", `{"item":[{"produk_id":1,"qty":1}],"stok":9}`, 400},
@@ -525,7 +540,6 @@ func TestPenerimaanValidasi(t *testing.T) {
 
 func TestSusunPenerimaan(t *testing.T) {
 	baris := []BarisPO{{ID: 1, ProdukID: 10, Qty: 5, QtyDiterima: 2, HargaBeli: 100}, {ID: 2, ProdukID: 20, Qty: 3, HargaBeli: 200}}
-	h := func(n int64) *int64 { return &n }
 
 	for _, c := range []struct {
 		nama   string
@@ -546,11 +560,12 @@ func TestSusunPenerimaan(t *testing.T) {
 		}
 	}
 
-	item, status, err := SusunPenerimaan(StatusDiterimaSebagian, baris, []ItemTerima{{ProdukID: 10, Qty: 3, HargaBeli: h(150)}, {ProdukID: 20, Qty: 1}})
+	item, status, err := SusunPenerimaan(StatusDiterimaSebagian, baris, []ItemTerima{{ProdukID: 10, Qty: 3}, {ProdukID: 20, Qty: 1}})
 	if err != nil || status != StatusDiterimaSebagian {
 		t.Fatalf("sebagian: %v %q", err, status)
 	}
-	if item[0].HargaBeli != 150 || item[0].POItemID != 1 || item[1].HargaBeli != 200 || item[1].POItemID != 2 {
+	// Harga beli selalu harga di PO.
+	if item[0].HargaBeli != 100 || item[0].POItemID != 1 || item[1].HargaBeli != 200 || item[1].POItemID != 2 {
 		t.Errorf("harga/po_item: %+v", item)
 	}
 	if baris[0].QtyDiterima != 2 {
@@ -558,10 +573,6 @@ func TestSusunPenerimaan(t *testing.T) {
 	}
 	if _, status, _ := SusunPenerimaan(StatusDiterimaSebagian, baris, []ItemTerima{{ProdukID: 10, Qty: 3}, {ProdukID: 20, Qty: 3}}); status != StatusDiterima {
 		t.Errorf("semua terpenuhi: status = %q", status)
-	}
-	// Harga beli 0 yang dikirim eksplisit tetap dipakai (barang gratis/bonus), bukan harga PO.
-	if item, _, _ := SusunPenerimaan(StatusMenunggu, baris, []ItemTerima{{ProdukID: 20, Qty: 1, HargaBeli: h(0)}}); item[0].HargaBeli != 0 {
-		t.Errorf("harga 0 eksplisit: %d", item[0].HargaBeli)
 	}
 }
 

@@ -7,8 +7,8 @@
 //
 // Penerimaan (parsial atau penuh) dalam satu transaksi DB: stok cabang bertambah bersama satu baris
 // mutasi_stok 'penerimaan_po' per produk (migrasi/0001, no. 1), qty_diterima PO bertambah, status PO
-// menjadi diterima_sebagian/diterima, dan produk.harga_beli diperbarui ke harga beli penerimaan itu
-// (harga beli terakhir). Transaksi penjualan lama tidak berubah karena menyimpan snapshot harga beli.
+// menjadi diterima_sebagian/diterima, dan produk.harga_beli diperbarui ke harga di PO (harga beli
+// terakhir; penerimaan tidak bisa menimpanya, harga PO minimal Rp1). Transaksi penjualan lama tidak berubah karena menyimpan snapshot harga beli.
 package pembelian
 
 import (
@@ -54,6 +54,7 @@ const (
 var (
 	wib = time.FixedZone("WIB", 7*60*60)
 
+	ErrCabangTidakAda   = errors.New("pembelian: cabang tidak ditemukan")
 	ErrSupplierTidakAda = errors.New("pembelian: supplier tidak ditemukan")
 	ErrSupplierNonaktif = errors.New("pembelian: supplier tidak aktif")
 	ErrProdukTidakAda   = errors.New("pembelian: produk tidak ditemukan atau tidak aktif")
@@ -129,11 +130,12 @@ type PO struct {
 	Item         []ItemPO  `json:"item,omitempty"`
 }
 
-// ItemTerima adalah satu baris penerimaan dari klien. HargaBeli nil berarti memakai harga di PO.
+// ItemTerima adalah satu baris penerimaan dari klien. Harga beli tidak bisa dikirim: selalu harga di PO,
+// sehingga penerimaan (Kepala Toko) tidak bisa menimpa harga beli global produk, yang aturan hak
+// aksesnya sama dengan master harga (IzinHargaKelola, Owner).
 type ItemTerima struct {
-	ProdukID  int64
-	Qty       int
-	HargaBeli *int64
+	ProdukID int64
+	Qty      int
 }
 
 // Penerimaan adalah masukan Store.Terima yang sudah divalidasi bentuknya.
@@ -227,6 +229,8 @@ func tulisErrorStore(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, ErrSupplierTidakAda):
 		tulisError(w, http.StatusNotFound, "supplier tidak ditemukan")
+	case errors.Is(err, ErrCabangTidakAda):
+		tulisError(w, http.StatusNotFound, "cabang tidak ditemukan")
 	case errors.Is(err, ErrPOTidakAda):
 		tulisError(w, http.StatusNotFound, "PO tidak ditemukan")
 	case errors.Is(err, ErrSupplierNonaktif):
@@ -391,8 +395,8 @@ func validasiPO(req reqPO) ([]ItemPesanan, string) {
 			return nil, "produk_id tidak valid"
 		case it.Qty < 1 || it.Qty > maksQty:
 			return nil, "qty harus antara 1 dan " + strconv.Itoa(maksQty)
-		case it.HargaBeli < 0 || it.HargaBeli > maksHarga:
-			return nil, "harga_beli harus antara 0 dan " + strconv.Itoa(maksHarga) + " rupiah"
+		case it.HargaBeli < 1 || it.HargaBeli > maksHarga:
+			return nil, "harga_beli harus antara 1 dan " + strconv.Itoa(maksHarga) + " rupiah"
 		case ada[it.ProdukID]:
 			return nil, "produk yang sama tidak boleh muncul dua kali; gabungkan qty-nya"
 		}
@@ -475,9 +479,8 @@ func (h *handler) batalPO(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------- penerimaan
 
 type reqItemTerima struct {
-	ProdukID  int64  `json:"produk_id"`
-	Qty       int64  `json:"qty"`
-	HargaBeli *int64 `json:"harga_beli"`
+	ProdukID int64 `json:"produk_id"`
+	Qty      int64 `json:"qty"`
 }
 
 type reqTerima struct {
@@ -501,13 +504,11 @@ func validasiTerima(req reqTerima) ([]ItemTerima, string, string) {
 			return nil, "", "produk_id tidak valid"
 		case it.Qty < 1 || it.Qty > maksQty:
 			return nil, "", "qty harus antara 1 dan " + strconv.Itoa(maksQty)
-		case it.HargaBeli != nil && (*it.HargaBeli < 0 || *it.HargaBeli > maksHarga):
-			return nil, "", "harga_beli harus antara 0 dan " + strconv.Itoa(maksHarga) + " rupiah"
 		case ada[it.ProdukID]:
 			return nil, "", "produk yang sama tidak boleh muncul dua kali; gabungkan qty-nya"
 		}
 		ada[it.ProdukID] = true
-		item[i] = ItemTerima{ProdukID: it.ProdukID, Qty: int(it.Qty), HargaBeli: it.HargaBeli}
+		item[i] = ItemTerima{ProdukID: it.ProdukID, Qty: int(it.Qty)}
 	}
 	return item, catatan, ""
 }
@@ -559,7 +560,7 @@ func TotalPO(item []ItemPesanan) int64 {
 
 // SusunPenerimaan memeriksa penerimaan terhadap PO dan menghasilkan baris penerimaan serta status PO
 // sesudahnya. PO harus masih menunggu/diterima_sebagian, produk harus ada di PO, dan qty tidak boleh
-// melebihi sisa. HargaBeli nil memakai harga di PO; hasilnya menjadi harga beli terakhir produk.
+// melebihi sisa. Harga beli selalu harga di PO; hasilnya menjadi harga beli terakhir produk.
 func SusunPenerimaan(statusPO string, baris []BarisPO, terima []ItemTerima) ([]ItemDiterima, string, error) {
 	if statusPO != StatusMenunggu && statusPO != StatusDiterimaSebagian {
 		return nil, "", ErrPOSudahSelesai
@@ -585,11 +586,7 @@ func SusunPenerimaan(statusPO string, baris []BarisPO, terima []ItemTerima) ([]I
 			return nil, "", ErrQtyMelebihiSisa
 		}
 		sudah[t.ProdukID] = true
-		harga := b.HargaBeli
-		if t.HargaBeli != nil {
-			harga = *t.HargaBeli
-		}
-		out = append(out, ItemDiterima{POItemID: b.ID, ProdukID: b.ProdukID, Qty: t.Qty, HargaBeli: harga})
+		out = append(out, ItemDiterima{POItemID: b.ID, ProdukID: b.ProdukID, Qty: t.Qty, HargaBeli: b.HargaBeli})
 		b.QtyDiterima += t.Qty
 	}
 	status := StatusDiterima

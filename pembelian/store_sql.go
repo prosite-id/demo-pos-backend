@@ -101,7 +101,9 @@ func (s StoreSQL) BuatPO(ctx context.Context, p Pesanan) (*PO, error) {
 
 	var kode string
 	var urut int
-	if err := tx.QueryRowContext(ctx, `SELECT kode FROM cabang WHERE id = $1`, p.CabangID).Scan(&kode); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT kode FROM cabang WHERE id = $1`, p.CabangID).Scan(&kode); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrCabangTidakAda
+	} else if err != nil {
 		return nil, galat(err)
 	}
 	if err := tx.QueryRowContext(ctx,
