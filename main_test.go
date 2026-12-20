@@ -83,7 +83,18 @@ func TestDriverPgxTerdaftar(t *testing.T) {
 
 func TestJalankanMenolakRahasiaKosong(t *testing.T) {
 	t.Setenv("AUTH_SECRET", "")
-	if err := jalankan(); err == nil {
-		t.Fatal("AUTH_SECRET kosong harus ditolak")
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	err := jalankan(nil)
+	if err == nil || !strings.Contains(err.Error(), "AUTH_SECRET") {
+		t.Fatalf("AUTH_SECRET kosong harus ditolak, got %v", err)
+	}
+}
+
+func TestJalankanMenolakPerintahTidakDikenal(t *testing.T) {
+	t.Setenv("AUTH_SECRET", strings.Repeat("r", auth.MinPanjangRahasia))
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	err := jalankan([]string{"hapus"})
+	if err == nil || !strings.Contains(err.Error(), "tidak dikenal") {
+		t.Fatalf("perintah asing harus ditolak, got %v", err)
 	}
 }
