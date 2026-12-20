@@ -1,0 +1,6 @@
+{
+  "commands": [
+    "go vet ./...",
+    "go test ./..."
+  ]
+}
