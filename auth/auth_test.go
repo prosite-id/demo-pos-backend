@@ -92,6 +92,15 @@ func TestMatriksIzinTigaPeran(t *testing.T) {
 			t.Errorf("owner seharusnya boleh %s", i)
 		}
 	}
+	// Semua peran boleh melihat produk, tetapi hanya Owner yang mengelola produk dan harga.
+	for _, p := range []Peran{PeranKasir, PeranKepalaToko, PeranOwner} {
+		if !p.Boleh(IzinProdukLihat) {
+			t.Errorf("%s seharusnya boleh %s", p, IzinProdukLihat)
+		}
+	}
+	if Peran("admin").Boleh(IzinProdukLihat) {
+		t.Error("peran tak dikenal tidak boleh melihat produk")
+	}
 	if Peran("admin").Boleh(IzinShiftBuka) || Peran("").Valid() {
 		t.Error("peran tak dikenal harus ditolak")
 	}
