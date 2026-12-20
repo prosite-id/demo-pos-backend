@@ -102,6 +102,30 @@ func TestMigrateTidakButuhRahasia(t *testing.T) {
 	}
 }
 
+func TestBackupTidakButuhRahasiaTapiButuhBackupDir(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("AUTH_SECRET", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	t.Setenv("BACKUP_DIR", "")
+	for _, perintah := range []string{"backup", "backup-berkala"} {
+		err := jalankan([]string{perintah})
+		if err == nil || !strings.Contains(err.Error(), "BACKUP_DIR") || strings.Contains(err.Error(), "AUTH_SECRET") {
+			t.Errorf("%s: harus gagal karena BACKUP_DIR kosong, bukan AUTH_SECRET, got %v", perintah, err)
+		}
+	}
+}
+
+func TestBackupGagalCepatBilaPgDumpTidakAda(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	t.Setenv("BACKUP_DIR", t.TempDir())
+	t.Setenv("PATH", t.TempDir()) // tanpa pg_dump
+	err := jalankan([]string{"backup"})
+	if err == nil || !strings.Contains(err.Error(), "pg_dump") {
+		t.Fatalf("pg_dump tidak ada harus gagal jelas, got %v", err)
+	}
+}
+
 func TestJalankanMenolakPerintahTidakDikenal(t *testing.T) {
 	t.Setenv("APP_ENV", "development")
 	t.Setenv("AUTH_SECRET", strings.Repeat("r", auth.MinPanjangRahasia))

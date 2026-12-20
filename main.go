@@ -14,6 +14,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // mendaftarkan driver database/sql "pgx"
 
 	"app/auth"
+	"app/backup"
 	"app/laporan"
 	"app/migrasi"
 	"app/pembatalan"
@@ -79,6 +80,32 @@ func migrasiDB(k konfigurasi) error {
 	return nil
 }
 
+// backupDB menjalankan perintah `app backup` (sekali) atau `app backup-berkala` (terus sampai SIGTERM/SIGINT).
+// Keduanya hanya butuh APP_ENV, DATABASE_URL, dan BACKUP_DIR (plus pg_dump di PATH), tanpa AUTH_SECRET.
+func backupDB(k konfigurasi, berkala bool) error {
+	kb, err := backup.DariEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	kb.DatabaseURL = k.DatabaseURL
+	p, err := backup.Baru(kb)
+	if err != nil {
+		return err
+	}
+	ctx, berhenti := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer berhenti()
+	if berkala {
+		log.Printf("backup berkala (env %s): setiap %s, simpan %d hari di %s", k.Env, kb.Interval, kb.RetensiHari, kb.Dir)
+		return p.Berkala(ctx)
+	}
+	berkas, err := p.Sekali(ctx)
+	if err != nil {
+		return err
+	}
+	log.Printf("backup selesai (%s): %s", k.Env, berkas)
+	return nil
+}
+
 func jalankan(args []string) error {
 	k, err := muatKonfigurasi(os.Getenv)
 	if err != nil {
@@ -89,7 +116,13 @@ func jalankan(args []string) error {
 			// Job migrasi tidak memakai AUTH_SECRET sehingga tidak mewajibkannya.
 			return migrasiDB(k)
 		}
-		return fmt.Errorf("perintah %q tidak dikenal (satu-satunya: migrate)", args[0])
+		switch args[0] {
+		case "backup":
+			return backupDB(k, false)
+		case "backup-berkala":
+			return backupDB(k, true)
+		}
+		return fmt.Errorf("perintah %q tidak dikenal (pakai: migrate, backup, backup-berkala)", args[0])
 	}
 	// Rahasia divalidasi sebelum menyentuh database agar salah konfigurasi gagal cepat.
 	penanda, err := auth.NewPenanda(k.AuthSecret)

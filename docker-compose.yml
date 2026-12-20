@@ -13,6 +13,25 @@ services:
     env_file: ${ENV_FILE:-.env}
     restart: "no"
 
+  # Backup otomatis: pg_dump berkala ke ${BACKUP_HOST_DIR} di host (lihat docs/deployment.md).
+  # Direktori host harus dimiliki uid 10001: sudo install -d -o 10001 -g 10001 -m 700 <BACKUP_HOST_DIR>
+  backup:
+    build: .
+    image: pos-backend:${IMAGE_TAG:-latest}
+    command: ["backup-berkala"]
+    env_file: ${ENV_FILE:-.env}
+    environment:
+      BACKUP_DIR: /backup
+    volumes:
+      - ${BACKUP_HOST_DIR:-/var/backups/pos}:/backup
+    healthcheck:
+      disable: true # healthcheck image memeriksa port 8080, sedangkan layanan ini tidak membuka port
+    depends_on:
+      migrasi:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 30s
+
   app:
     build: .
     image: pos-backend:${IMAGE_TAG:-latest}
