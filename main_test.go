@@ -82,8 +82,32 @@ func TestDriverPgxTerdaftar(t *testing.T) {
 }
 
 func TestJalankanMenolakRahasiaKosong(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
 	t.Setenv("AUTH_SECRET", "")
-	if err := jalankan(); err == nil {
-		t.Fatal("AUTH_SECRET kosong harus ditolak")
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	err := jalankan(nil)
+	if err == nil || !strings.Contains(err.Error(), "AUTH_SECRET") {
+		t.Fatalf("AUTH_SECRET kosong harus ditolak, got %v", err)
+	}
+}
+
+func TestMigrateTidakButuhRahasia(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("AUTH_SECRET", "")
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	err := jalankan([]string{"migrate"})
+	// Gagal karena database tidak terjangkau, bukan karena AUTH_SECRET kosong.
+	if err == nil || strings.Contains(err.Error(), "AUTH_SECRET") {
+		t.Fatalf("migrate tidak boleh mensyaratkan AUTH_SECRET, got %v", err)
+	}
+}
+
+func TestJalankanMenolakPerintahTidakDikenal(t *testing.T) {
+	t.Setenv("APP_ENV", "development")
+	t.Setenv("AUTH_SECRET", strings.Repeat("r", auth.MinPanjangRahasia))
+	t.Setenv("DATABASE_URL", "postgres://u:p@127.0.0.1:1/db")
+	err := jalankan([]string{"hapus"})
+	if err == nil || !strings.Contains(err.Error(), "tidak dikenal") {
+		t.Fatalf("perintah asing harus ditolak, got %v", err)
 	}
 }

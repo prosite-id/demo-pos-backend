@@ -1,0 +1,7 @@
+.git
+.prosite
+.env
+.env.*
+!.env.example
+prototipe
+*_test.go
